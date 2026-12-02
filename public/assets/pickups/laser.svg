@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <path d="M31 8h10l5 9v25H26V17l5-9Z" fill="#F7C948" stroke="#263238" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M29 22h14v12H29z" fill="#FFF6C9" stroke="#263238" stroke-width="2.5"/>
-  <path d="M33 42v7m6-7v7" stroke="#263238" stroke-width="3" stroke-linecap="round"/>
-  <path d="M31 52h10v5H31z" fill="#E29A27" stroke="#263238" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M51 13h6m-4 8h5m-7 8h6" stroke="#F7C948" stroke-width="3" stroke-linecap="round"/>
-  <path d="M20 14h-6m4 8h-5m7 8h-6" stroke="#F7C948" stroke-width="3" stroke-linecap="round"/>
-  <path d="M32 27h8" stroke="#E64F4F" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1e293b" stroke="#334155" stroke-width="2"/>
+  <rect x="8" y="25" width="16" height="14" rx="4" fill="#94a3b8"/>
+  <rect x="20" y="28" width="7" height="8" rx="2" fill="#cbd5e1"/>
+  <line x1="27" y1="32" x2="48" y2="32" stroke="#ef4444" stroke-width="9" opacity="0.22"/>
+  <line x1="27" y1="32" x2="48" y2="32" stroke="#ef4444" stroke-width="3" stroke-dasharray="7 4"/>
+  <circle cx="48" cy="32" r="7" fill="none" stroke="#f87171" stroke-width="2"/>
+  <circle cx="48" cy="32" r="2.2" fill="#fecaca"/>
 </svg>
