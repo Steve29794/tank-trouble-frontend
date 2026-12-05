@@ -124,7 +124,11 @@ async function joinRoom(code = roomCode.value) {
             ><small>{{ room.maxRounds ? room.maxRounds + " 回合" : "无限回合" }} · {{ room.requiresPassword ? "密码房间" : "公开房间" }}</small>
           </div>
           <div class="room-slots">
-            {{ room.players.length }} / {{ room.maxPlayers }} <span class="slot-track"><i :style="{ width: (room.players.length / room.maxPlayers) * 100 + '%' }"></i></span>
+            <template v-if="Number.isInteger(room.maxPlayers) && room.maxPlayers > 0">
+              {{ room.players.length }} / {{ room.maxPlayers }}
+              <span class="slot-track" aria-hidden="true"><i :style="{ width: Math.min(100, (room.players.length / room.maxPlayers) * 100) + '%' }"></i></span>
+            </template>
+            <template v-else>{{ room.players.length }} 人</template>
           </div>
           <button class="outline-button small" style="font-size: 12px" @click="roomCode = room.id">填写房间号</button>
         </article>
