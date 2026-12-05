@@ -325,10 +325,6 @@ select {
   align-items: end;
   margin-bottom: 18px;
 }
-.section-title > span {
-  color: var(--muted);
-  font-size: 11px;
-}
 .room-list {
   border-top: 1px solid var(--line);
 }
@@ -343,6 +339,7 @@ select {
 }
 .room-id {
   color: var(--amber);
+  font-size: 14px;
 }
 .room-row small {
   display: block;
@@ -407,10 +404,10 @@ canvas {
 }
 .canvas-hint {
   position: absolute;
-  bottom: 14px;
-  left: 16px;
+  bottom: 18px;
+  left: 24px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
 }
 .scoreboard {
@@ -487,7 +484,7 @@ canvas {
   border-top: 1px solid var(--line);
   margin-top: 34px;
   padding-top: 20px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .rules-mini b {
   color: var(--paper);

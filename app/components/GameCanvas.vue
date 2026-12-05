@@ -3,12 +3,15 @@ const props = defineProps({ roomId: String, token: String });
 const config = useRuntimeConfig();
 const canvas = ref(null);
 const connected = ref(false);
+const startPending = ref(false);
+const notice = ref("");
 const room = ref(null);
 const playerId = ref("");
 const state = reactive({ maze: null, players: [], bullets: [], pickups: [], traps: [], explosions: [], lasers: [], laserAims: [] });
 const keys = reactive({ w: false, s: false });
 let socket;
 let frame;
+let startTimer;
 let fire = false;
 let placeTrap = false;
 let mouse = { x: 0, y: 0 };
@@ -16,7 +19,15 @@ let hasMouse = false;
 let renderPlayers = [];
 let renderBullets = [];
 let lastSnapshotAt = 0;
+let pickupPreview = null;
+let pickupBursts = [];
 const pickupImages = new Map();
+const missileImages = new Map();
+const MISSILE_TURN_MS = 70;
+const PICKUP_BURST_LIFE = 480;
+const wifiEmitters = new Map();
+const WIFI_PULSE_INTERVAL = 260;
+const WIFI_PULSE_LIFE = 860;
 const weaponNames = { laser: "激光", fragmentBomb: "碎片炸弹", wifi: "WIFI 弹", gatling: "加特林", tracking: "追踪导弹" };
 
 const isOwner = computed(() => room.value?.ownerId === playerId.value);
@@ -46,6 +57,8 @@ function connect() {
   };
   socket.onclose = () => {
     connected.value = false;
+    if (startPending.value) notice.value = "连接已断开，请重新进入房间";
+    finishStart();
   };
   socket.onmessage = (event) => {
     const message = JSON.parse(event.data);
@@ -55,6 +68,11 @@ function connect() {
       state.maze = message.maze;
     }
     if (message.room) room.value = message.room;
+    if (message.room && message.room.status !== "waiting") finishStart();
+    if (message.type === "notice") {
+      notice.value = message.message;
+      finishStart();
+    }
     if (message.type === "room_update" && message.room) {
       // 房间成员变化由服务端主动推送，立即刷新右侧玩家列表。
       room.value = message.room;
@@ -62,6 +80,10 @@ function connect() {
     if (message.maze) state.maze = message.maze;
     if (message.type === "round_start") {
       renderBullets = [];
+      pickupPreview = null;
+      pickupBursts = [];
+      state.pickups = [];
+      wifiEmitters.clear();
       state.bullets = [];
       state.traps = [];
       state.lasers = [];
@@ -76,8 +98,15 @@ function connect() {
       lastSnapshotAt = now;
       state.players = renderPlayers;
       state.pickups = message.pickups;
+      pickupPreview = message.pickupPreview ? { ...message.pickupPreview, receivedAt: now } : null;
       state.traps = message.traps || [];
       state.laserAims = message.laserAims || [];
+    }
+    if (message.type === "pickup_spawn") {
+      const { pickup } = message;
+      if (pickupPreview?.id === pickup.id) pickupPreview = null;
+      state.pickups.push(pickup);
+      pickupBursts.push({ x: pickup.x, y: pickup.y, started: performance.now() });
     }
     if (message.type === "lasers") {
       state.lasers = message.beams || [];
@@ -91,8 +120,10 @@ function connect() {
       renderBullets = message.bullets.map((bullet) => {
         const previous = oldBullets.get(bullet.id);
         const bounced = previous && bullet.bounces !== previous.bounces;
+        const missile = bullet.kind === "wifi" || bullet.kind === "tracking";
         return {
           ...bullet,
+          ...(missile ? missileHeadingSnapshot(bullet, previous, now) : {}),
           fromX: bounced ? bullet.x : (previous?.targetX ?? bullet.x),
           fromY: bounced ? bullet.y : (previous?.targetY ?? bullet.y),
           targetX: bullet.x,
@@ -116,8 +147,29 @@ function connect() {
     }
   };
 }
+function finishStart() {
+  clearTimeout(startTimer);
+  startPending.value = false;
+}
+function requestStart(type) {
+  notice.value = "";
+  if (socket?.readyState !== 1) {
+    notice.value = "连接尚未就绪，请等待连接成功后重试";
+    return;
+  }
+  if (startPending.value) return;
+  startPending.value = true;
+  socket.send(JSON.stringify({ type }));
+  startTimer = setTimeout(() => {
+    notice.value = "开局请求未收到回复，请确认前端连接的是更新后的后端，并重启后端后重试";
+    finishStart();
+  }, 5000);
+}
 function start() {
-  socket?.send(JSON.stringify({ type: "start" }));
+  requestStart("start");
+}
+function startSolo() {
+  requestStart("start_solo");
 }
 function getView() {
   const maze = state.maze;
@@ -138,26 +190,111 @@ function key(value, down, repeat = false) {
   if (value === "w" || value === "s") keys[value] = down;
   if (value === "e" && down && !repeat) placeTrap = true;
 }
+function shortestAngleDelta(from, to) {
+  const delta = to - from;
+  return Math.atan2(Math.sin(delta), Math.cos(delta));
+}
+function missileHeadingSnapshot(bullet, previous, now) {
+  const targetHeading = bullet.vx || bullet.vy ? Math.atan2(bullet.vy, bullet.vx) : (previous?.targetHeading ?? bullet.angle ?? 0);
+  if (previous && Math.abs(shortestAngleDelta(previous.targetHeading, targetHeading)) < 1e-6) {
+    const { heading, fromHeading, headingStartedAt } = previous;
+    return { heading, fromHeading, targetHeading, headingStartedAt };
+  }
+  const heading = previous?.heading ?? targetHeading;
+  return { heading, fromHeading: heading, targetHeading, headingStartedAt: now };
+}
 function updateInterpolation(now) {
   const playerBlend = Math.max(0, Math.min(1, (now - lastSnapshotAt) / 115));
   for (const player of renderPlayers) {
     player.x = player.fromX + (player.targetX - player.fromX) * playerBlend;
     player.y = player.fromY + (player.targetY - player.fromY) * playerBlend;
-    const delta = Math.atan2(Math.sin(player.targetAngle - player.fromAngle), Math.cos(player.targetAngle - player.fromAngle));
-    player.angle = player.fromAngle + delta * playerBlend;
+    player.angle = player.fromAngle + shortestAngleDelta(player.fromAngle, player.targetAngle) * playerBlend;
   }
   for (const bullet of renderBullets) {
     const blend = Math.max(0, Math.min(1, (now - bullet.receivedAt) / 33));
     bullet.x = bullet.fromX + (bullet.targetX - bullet.fromX) * blend;
     bullet.y = bullet.fromY + (bullet.targetY - bullet.fromY) * blend;
+    if (bullet.headingStartedAt !== undefined) {
+      const turnBlend = Math.max(0, Math.min(1, (now - bullet.headingStartedAt) / MISSILE_TURN_MS));
+      bullet.heading = bullet.fromHeading + shortestAngleDelta(bullet.fromHeading, bullet.targetHeading) * turnBlend;
+    }
   }
   state.players = renderPlayers;
   state.bullets = renderBullets;
 }
+// 道具生成特效
+function drawPickupEffects(ctx, view, now) {
+  pickupBursts = pickupBursts.filter(({ started }) => now - started < PICKUP_BURST_LIFE);
+  if (room.value?.status !== "playing" || (!pickupPreview && !pickupBursts.length)) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(view.ox, view.oy, state.maze.width * view.scale, state.maze.height * view.scale);
+  ctx.clip();
+  ctx.strokeStyle = "#007d8b";
+  ctx.lineWidth = Math.max(2, view.scale * 0.025);
+  ctx.lineCap = "round";
+  if (pickupPreview) {
+    const { x, y, duration, remaining, receivedAt } = pickupPreview;
+    const progress = Math.max(0, Math.min(1, 1 - (remaining - (now - receivedAt) / 1000) / duration));
+    const radius = (0.23 + 0.26 * (1 - progress)) * view.scale;
+    ctx.globalAlpha = progress;
+    ctx.setLineDash([radius * 0.36, radius * 0.164]);
+    ctx.beginPath();
+    ctx.arc(view.ox + x * view.scale, view.oy + y * view.scale, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const { x, y, started } of pickupBursts) {
+    const progress = (now - started) / PICKUP_BURST_LIFE;
+    ctx.globalAlpha = (1 - progress) ** 2;
+    ctx.beginPath();
+    ctx.arc(view.ox + x * view.scale, view.oy + y * view.scale, (0.23 + 0.51 * progress) * view.scale, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+// WIFI弹坦克特效
+function drawWifiPulses(ctx, view, now) {
+  const guiding = room.value?.status === "playing" ? new Set(renderBullets.filter((bullet) => bullet.wifiGuided).map((bullet) => bullet.ownerId)) : new Set();
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(view.ox, view.oy, state.maze.width * view.scale, state.maze.height * view.scale);
+  ctx.clip();
+  ctx.strokeStyle = "#168c9e";
+  ctx.lineWidth = Math.max(1, view.scale * 0.024);
+  for (const player of renderPlayers) {
+    if (!player.alive) {
+      wifiEmitters.delete(player.id);
+      continue;
+    }
+    let emitter = wifiEmitters.get(player.id);
+    if (!emitter && guiding.has(player.id)) {
+      emitter = { lastPulse: -Infinity, pulses: [] };
+      wifiEmitters.set(player.id, emitter);
+    }
+    if (!emitter) continue;
+    if (guiding.has(player.id) && now - emitter.lastPulse >= WIFI_PULSE_INTERVAL) {
+      emitter.lastPulse = now;
+      emitter.pulses.push(now);
+    }
+    emitter.pulses = emitter.pulses.filter((started) => now - started < WIFI_PULSE_LIFE);
+    if (!emitter.pulses.length) wifiEmitters.delete(player.id);
+    for (const started of emitter.pulses) {
+      const progress = (now - started) / WIFI_PULSE_LIFE;
+      ctx.globalAlpha = 0.65 * (1 - progress);
+      ctx.beginPath();
+      ctx.arc(view.ox + player.x * view.scale, view.oy + player.y * view.scale, view.scale * (0.15 + 0.6 * progress), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
 function draw() {
   const el = canvas.value;
   if (!el) return;
-  updateInterpolation(performance.now());
+  const now = performance.now();
+  updateInterpolation(now);
   const ctx = el.getContext("2d"),
     dpr = window.devicePixelRatio || 1,
     width = el.clientWidth,
@@ -180,6 +317,8 @@ function draw() {
   const view = getView();
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(view.ox, view.oy, maze.width * view.scale, maze.height * view.scale);
+  drawPickupEffects(ctx, view, now);
+  drawWifiPulses(ctx, view, now);
   ctx.strokeStyle = "#273036";
   ctx.lineWidth = Math.max(2, view.scale * 0.055);
   ctx.lineCap = "square";
@@ -251,16 +390,22 @@ function draw() {
       return;
     }
     if (bullet.kind === "wifi" || bullet.kind === "tracking") {
+      const image = missileImages.get(bullet.kind);
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(Math.atan2(bullet.vy, bullet.vx));
-      ctx.fillStyle = bullet.kind === "wifi" ? "#55c7d9" : "#79c95b";
-      ctx.beginPath();
-      ctx.moveTo(view.scale * 0.12, 0);
-      ctx.lineTo(-view.scale * 0.075, -view.scale * 0.065);
-      ctx.lineTo(-view.scale * 0.055, view.scale * 0.065);
-      ctx.closePath();
-      ctx.fill();
+      ctx.rotate(bullet.heading);
+      if (image?.complete && image.naturalWidth) {
+        const width = view.scale * (bullet.kind === "wifi" ? 0.3 : 0.33);
+        const height = width * image.naturalHeight / image.naturalWidth;
+        ctx.drawImage(image, -width / 2, -height / 2, width, height);
+      } else {
+        ctx.fillStyle = bullet.kind === "wifi" ? "#2499ac" : "#69a444";
+        const width = view.scale * 0.22;
+        const height = view.scale * 0.09;
+        ctx.beginPath();
+        ctx.roundRect(-width / 2, -height / 2, width, height, height / 2);
+        ctx.fill();
+      }
       ctx.restore();
       return;
     }
@@ -314,6 +459,7 @@ function draw() {
   frame = requestAnimationFrame(draw);
 }
 onMounted(() => {
+  const assetBase = `${(config.app.baseURL || "/").replace(/\/?$/, "/")}assets`;
   for (const [type, asset] of Object.entries({
     laser: "laser",
     fragmentBomb: "fragment-bomb",
@@ -323,15 +469,22 @@ onMounted(() => {
     trap: "trap-mine",
   })) {
     const image = new Image();
-    const basePath = config.app.baseURL || "/";
-    image.src = `${basePath.replace(/\/?$/, "/")}assets/pickups/${asset}.svg`;
+    image.src = `${assetBase}/pickups/${asset}.svg`;
     pickupImages.set(type, image);
+  }
+  for (const [kind, asset] of Object.entries({ wifi: "wifi-shell", tracking: "tracking-missile" })) {
+    const image = new Image();
+    image.src = `${assetBase}/projectiles/${asset}.svg`;
+    missileImages.set(kind, image);
   }
   connect();
   const down = (event) => key(event.key.toLowerCase(), true, event.repeat),
     up = (event) => key(event.key.toLowerCase(), false, event.repeat);
   const releaseFire = () => {
     fire = false;
+  };
+  const trackMouseOutsideCanvas = (event) => {
+    if (event.target !== canvas.value && renderBullets.some((bullet) => bullet.wifiGuided && bullet.ownerId === playerId.value)) aim(event);
   };
   const releaseOnBlur = () => {
     fire = false;
@@ -341,15 +494,18 @@ onMounted(() => {
   window.addEventListener("keydown", down);
   window.addEventListener("keyup", up);
   window.addEventListener("mouseup", releaseFire);
+  window.addEventListener("mousemove", trackMouseOutsideCanvas);
   window.addEventListener("blur", releaseOnBlur);
   frame = requestAnimationFrame(draw);
   const timer = setInterval(send, 50);
   onUnmounted(() => {
+    clearTimeout(startTimer);
     clearInterval(timer);
     cancelAnimationFrame(frame);
     window.removeEventListener("keydown", down);
     window.removeEventListener("keyup", up);
     window.removeEventListener("mouseup", releaseFire);
+    window.removeEventListener("mousemove", trackMouseOutsideCanvas);
     window.removeEventListener("blur", releaseOnBlur);
     socket?.close();
   });
@@ -391,7 +547,15 @@ onMounted(() => {
           ><b class="player-stat kd">{{ player.kd ?? 0 }}</b>
         </article>
       </div>
-      <button v-if="isOwner && room?.status === 'waiting'" class="primary-button" @click="start">开始游戏 →</button>
+      <button v-if="isOwner && room?.status === 'waiting'" class="primary-button" :disabled="!connected || startPending" @click="start">
+        {{ startPending ? "正在开始…" : "开始游戏 →" }}
+      </button>
+      <DevOnly>
+        <button v-if="isOwner && room?.status === 'waiting'" class="primary-button" :disabled="!connected || startPending" @click="startSolo">
+          {{ startPending ? "正在开始…" : "开始单人测试 →" }}
+        </button>
+      </DevOnly>
+      <p v-if="notice" class="error" role="alert">{{ notice }}</p>
       <div v-if="room?.status === 'waiting'" class="waiting-note">等待房主开始这一回合</div>
       <div class="rules-mini"><b>战场规则</b><span>炮弹最多存在 10 秒</span><span>每人最多 5 颗炮弹</span><span>击败玩家 +1 分</span></div>
     </aside>

@@ -78,8 +78,8 @@ async function joinRoom(code = roomCode.value) {
         <div class="panel-label">01 / CREATE ROOM</div>
         <h2>建立你的战场</h2>
         <p>设置房间密码，准备完成后由房主开始回合。</p>
-        <label>房间密码<input v-model="createPassword" type="password" minlength="4" maxlength="32" placeholder="4-32 位密码" /></label
-        ><label
+        <label style="font-size: 12px">房间密码<input v-model="createPassword" type="password" minlength="4" maxlength="32" placeholder="4-32 位密码" /> </label>
+        <label style="font-size: 12px"
           >回合上限
           <select v-model="maxRounds">
             <option :value="0">无限回合</option>
@@ -99,7 +99,8 @@ async function joinRoom(code = roomCode.value) {
             type="password"
             placeholder="房间密码"
             @keyup.enter="joinRoom()"
-          /><button class="outline-button" :disabled="joining" @click="joinRoom()">{{ joining ? "验证中…" : "加入" }}</button>
+          />
+          <button class="outline-button" style="width: 100%" :disabled="joining" @click="joinRoom()">{{ joining ? "验证中…" : "加入" }}</button>
         </div>
         <p v-if="error" class="error">{{ error }}</p>
       </div>
@@ -111,7 +112,8 @@ async function joinRoom(code = roomCode.value) {
           <h2>可加入的房间</h2>
         </div>
         <div class="room-list-tools">
-          <span>{{ rooms.length }} 个等待中</span><button class="outline-button small" :disabled="refreshing" @click="refreshRooms">{{ refreshing ? "刷新中…" : "↻ 刷新" }}</button>
+          <span style="font-size: 12px">{{ rooms.length }} 个等待中</span>
+          <button class="outline-button small" style="font-size: 12px" :disabled="refreshing" @click="refreshRooms">{{ refreshing ? "刷新中…" : "↻ 刷新" }}</button>
         </div>
       </div>
       <div v-if="rooms.length" class="room-list">
@@ -124,7 +126,7 @@ async function joinRoom(code = roomCode.value) {
           <div class="room-slots">
             {{ room.players.length }} / {{ room.maxPlayers }} <span class="slot-track"><i :style="{ width: (room.players.length / room.maxPlayers) * 100 + '%' }"></i></span>
           </div>
-          <button class="outline-button small" @click="roomCode = room.id">填写房间号</button>
+          <button class="outline-button small" style="font-size: 12px" @click="roomCode = room.id">填写房间号</button>
         </article>
       </div>
       <div v-else class="empty-state">当前没有开放房间，创建一个开始游戏。</div>
