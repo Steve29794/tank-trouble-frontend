@@ -5,6 +5,7 @@ const rooms = ref([]);
 const roomCode = ref("");
 const roomPassword = ref("");
 const maxRounds = ref(0);
+const mapType = ref("small");
 const createPassword = ref("");
 const error = ref("");
 const creating = ref(false);
@@ -32,7 +33,7 @@ async function createRoom() {
   creating.value = true;
   error.value = "";
   try {
-    const { room } = await api("/api/rooms", { method: "POST", body: { maxRounds: maxRounds.value, password: createPassword.value } });
+    const { room } = await api("/api/rooms", { method: "POST", body: { maxRounds: maxRounds.value, mapType: mapType.value, password: createPassword.value } });
     await navigateTo("/game/" + room.id);
   } catch (e) {
     error.value = e?.data?.error || "创建失败";
@@ -80,6 +81,13 @@ async function joinRoom(code = roomCode.value) {
         <p>设置房间密码，准备完成后由房主开始回合。</p>
         <label style="font-size: 12px">房间密码<input v-model="createPassword" type="password" minlength="4" maxlength="32" placeholder="4-32 位密码" /> </label>
         <label style="font-size: 12px"
+          >地图类型
+          <select v-model="mapType">
+            <option value="small">标准地图 · 最多 8 人</option>
+            <option value="large">大地图 · 最多 20 人</option>
+          </select></label
+        >
+        <label style="font-size: 12px"
           >回合上限
           <select v-model="maxRounds">
             <option :value="0">无限回合</option>
@@ -121,7 +129,7 @@ async function joinRoom(code = roomCode.value) {
           <div class="room-id">#{{ room.id }}</div>
           <div>
             <strong>{{ room.players[0]?.username }} 的房间</strong
-            ><small>{{ room.maxRounds ? room.maxRounds + " 回合" : "无限回合" }} · {{ room.requiresPassword ? "密码房间" : "公开房间" }}</small>
+            ><small>{{ room.mapType === "large" ? "大地图" : "标准地图" }} · {{ room.maxRounds ? room.maxRounds + " 回合" : "无限回合" }} · {{ room.requiresPassword ? "密码房间" : "公开房间" }}</small>
           </div>
           <div class="room-slots">
             <template v-if="Number.isInteger(room.maxPlayers) && room.maxPlayers > 0">

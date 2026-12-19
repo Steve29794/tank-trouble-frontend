@@ -9,6 +9,7 @@ const roundMask = ref(null);
 const roundRevealRing = ref(null);
 const room = ref(null);
 const playerId = ref("");
+const scoreboardOpen = ref(false);
 const state = reactive({ maze: null, players: [], bullets: [], pickups: [], traps: [], explosions: [], lasers: [], laserAims: [] });
 const keys = reactive({ w: false, s: false });
 let socket;
@@ -37,6 +38,19 @@ const WIFI_PULSE_LIFE = 860;
 const weaponNames = { laser: "激光", fragmentBomb: "碎片炸弹", wifi: "WIFI 弹", gatling: "加特林", tracking: "追踪导弹" };
 
 const isOwner = computed(() => room.value?.ownerId === playerId.value);
+const isLargeMap = computed(() => room.value?.mapType === "large");
+const myPlayer = computed(() => room.value?.players?.find((player) => player.id === playerId.value) || renderPlayers.find((player) => player.id === playerId.value));
+const scoreboardVisible = computed(() => !isLargeMap.value || scoreboardOpen.value || room.value?.status === "waiting");
+watch(
+  isLargeMap,
+  (enabled) => {
+    if (import.meta.client) document.body.classList.toggle("large-map-active", enabled);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (import.meta.client) document.body.classList.remove("large-map-active");
+});
 function send() {
   if (roundRevealStartedAt && performance.now() - roundRevealStartedAt < roundRevealPhaseDurationMs * 3) {
     fire = false;
@@ -197,8 +211,13 @@ function getView() {
   const maze = state.maze;
   if (!canvas.value || !maze) return null;
   const width = canvas.value.clientWidth,
-    height = canvas.value.clientHeight,
-    scale = Math.min((width - 32) / maze.width, (height - 32) / maze.height);
+    height = canvas.value.clientHeight;
+  if (isLargeMap.value) {
+    // 大地图贴画布顶部绘制，底部空白留给 HUD 区域。
+    const scale = Math.min((width - 16) / maze.width, (height - 16) / maze.height);
+    return { scale, ox: (width - maze.width * scale) / 2, oy: (height - maze.height * scale) / 2 };
+  }
+  const scale = Math.min((width - 32) / maze.width, (height - 32) / maze.height);
   return { scale, ox: (width - maze.width * scale) / 2, oy: (height - maze.height * scale) / 2 };
 }
 function aim(event) {
@@ -209,6 +228,10 @@ function aim(event) {
   hasMouse = true;
 }
 function key(value, down, repeat = false) {
+  if (value === "tab" && isLargeMap.value) {
+    scoreboardOpen.value = down;
+    return;
+  }
   if (roundRevealStartedAt && performance.now() - roundRevealStartedAt < roundRevealPhaseDurationMs * 3) return;
   if (value === "w" || value === "s") keys[value] = down;
   if (value === "e" && down && !repeat) placeTrap = true;
@@ -550,8 +573,14 @@ onMounted(() => {
     missileImages.set(kind, image);
   }
   connect();
-  const down = (event) => key(event.key.toLowerCase(), true, event.repeat),
-    up = (event) => key(event.key.toLowerCase(), false, event.repeat);
+  const down = (event) => {
+      if (event.key === "Tab" && isLargeMap.value) event.preventDefault();
+      key(event.key.toLowerCase(), true, event.repeat);
+    },
+    up = (event) => {
+      if (event.key === "Tab" && isLargeMap.value) event.preventDefault();
+      key(event.key.toLowerCase(), false, event.repeat);
+    };
   const releaseFire = () => {
     fire = false;
   };
@@ -562,6 +591,7 @@ onMounted(() => {
     fire = false;
     keys.w = false;
     keys.s = false;
+    scoreboardOpen.value = false;
   };
   window.addEventListener("keydown", down);
   window.addEventListener("keyup", up);
@@ -584,7 +614,7 @@ onMounted(() => {
 });
 </script>
 <template>
-  <section class="arena-layout">
+  <section :class="['arena-layout', { 'large-map-layout': isLargeMap }]">
     <div class="canvas-wrap">
       <canvas
         ref="canvas"
@@ -599,7 +629,7 @@ onMounted(() => {
       <div ref="roundMask" class="round-reveal-mask" aria-hidden="true"></div>
       <div ref="roundRevealRing" class="round-reveal-ring" aria-hidden="true"></div>
     </div>
-    <aside class="scoreboard">
+    <aside v-show="scoreboardVisible" :class="['scoreboard', { 'large-map-scoreboard': isLargeMap }]">
       <div class="connection"><span :class="['status-dot', { offline: !connected }]" /> {{ connected ? "已连接" : "连接中" }}</div>
       <div class="round-label">
         ROUND {{ room?.round || 0 }} <span>{{ room?.status || "WAITING" }}</span>
@@ -648,6 +678,30 @@ onMounted(() => {
         <span>按住左键攻击 · E 放置陷阱</span>
       </div>
     </aside>
+    <div v-if="isLargeMap" class="large-map-hud" aria-label="当前装备">
+      <div class="hud-item">
+        <img
+          v-if="myPlayer?.weapon && myPlayer.weapon !== 'normal'"
+          :src="`${(config.app.baseURL || '/').replace(/\/?$/, '/')}assets/pickups/${{ fragmentBomb: 'fragment-bomb', wifi: 'wifi-shell', tracking: 'tracking-missile' }[myPlayer.weapon] || myPlayer.weapon}.svg`"
+          :alt="weaponNames[myPlayer.weapon] || myPlayer.weapon"
+        />
+        <span class="hud-copy"
+          ><small>当前武器</small
+          ><strong
+            >{{ weaponNames[myPlayer?.weapon] || "标准炮弹" }}<template v-if="myPlayer?.weapon && myPlayer.weapon !== 'normal'"> × {{ myPlayer.weaponAmmo || 0 }}</template></strong
+          ></span
+        >
+      </div>
+      <div class="hud-divider"></div>
+      <div class="hud-item">
+        <img :src="`${(config.app.baseURL || '/').replace(/\/?$/, '/')}assets/pickups/trap-mine.svg`" alt="陷阱" />
+        <span class="hud-copy"
+          ><small>陷阱 · E 放置</small><strong>× {{ myPlayer?.trapAmmo || 0 }}</strong></span
+        >
+      </div>
+      <span class="hud-tab-hint">按住 TAB 查看计分板</span>
+    </div>
+    <NuxtLink v-if="isLargeMap" class="large-map-exit" to="/">退出房间</NuxtLink>
   </section>
 </template>
 <style>
@@ -677,10 +731,147 @@ onMounted(() => {
   padding-right: 4vw;
 }
 
+.arena-layout.large-map-layout {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  min-height: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: #eef1ef;
+}
+.large-map-layout .canvas-wrap {
+  position: absolute;
+  inset: 0 0 78px;
+  min-height: 0;
+  border: 0;
+}
+.large-map-layout canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.large-map-layout .large-map-scoreboard {
+  position: absolute;
+  z-index: 8;
+  top: 16px;
+  right: 16px;
+  width: min(420px, calc(100vw - 32px));
+  height: min(900px, calc(100dvh - 96px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 18px 22px;
+  border: 1px solid rgba(73, 87, 92, 0.25);
+  background: rgba(250, 252, 250, 0.96);
+  box-shadow: 0 12px 42px rgba(24, 34, 38, 0.2);
+  color: #222c30;
+}
+.large-map-layout .large-map-scoreboard .connection {
+  margin-bottom: 14px;
+}
+.large-map-layout .large-map-scoreboard .players {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+.large-map-hud {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 14px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(73, 87, 92, 0.2);
+  background: rgba(250, 252, 250, 0.82);
+  box-shadow: 0 4px 16px rgba(24, 34, 38, 0.1);
+  backdrop-filter: blur(6px);
+  color: #222c30;
+}
+.large-map-exit {
+  position: absolute;
+  z-index: 9;
+  right: 18px;
+  bottom: 14px;
+  padding: 11px 16px;
+  border: 1px solid rgba(73, 87, 92, 0.25);
+  background: rgba(250, 252, 250, 0.9);
+  color: #39474c;
+  font-size: 13px;
+  text-decoration: none;
+  backdrop-filter: blur(6px);
+}
+.large-map-exit:hover {
+  background: #fff;
+  color: #a3422e;
+}
+.hud-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hud-item img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+.hud-copy {
+  display: grid;
+  gap: 2px;
+}
+.hud-copy small,
+.hud-tab-hint {
+  color: #69777d;
+  font-size: 12px;
+}
+.hud-copy strong {
+  color: #222c30;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.hud-divider {
+  width: 1px;
+  height: 34px;
+  background: #d5dcda;
+}
+.hud-tab-hint {
+  padding-left: 4px;
+  white-space: nowrap;
+}
+
 @media (max-width: 800px) {
   .arena-layout {
     padding-left: 5vw;
     padding-right: 5vw;
+  }
+  .arena-layout.large-map-layout {
+    padding: 0;
+  }
+  .large-map-hud {
+    gap: 9px;
+    min-height: 50px;
+    padding: 6px 10px;
+  }
+  .hud-item img {
+    width: 28px;
+    height: 28px;
+  }
+  .hud-tab-hint {
+    display: none;
+  }
+  .large-map-exit {
+    right: 10px;
+    padding: 9px 12px;
   }
 }
 </style>
