@@ -5,6 +5,8 @@ const canvas = ref(null);
 const connected = ref(false);
 const startPending = ref(false);
 const notice = ref("");
+const roundMask = ref(null);
+const roundRevealRing = ref(null);
 const room = ref(null);
 const playerId = ref("");
 const state = reactive({ maze: null, players: [], bullets: [], pickups: [], traps: [], explosions: [], lasers: [], laserAims: [] });
@@ -19,6 +21,10 @@ let hasMouse = false;
 let renderPlayers = [];
 let renderBullets = [];
 let lastSnapshotAt = 0;
+let roundRevealSpawn = null;
+let roundRevealStartedAt = 0;
+// 遮罩动画每部分时长
+let roundRevealPhaseDurationMs = 600;
 let pickupPreview = null;
 let pickupBursts = [];
 const pickupImages = new Map();
@@ -32,6 +38,15 @@ const weaponNames = { laser: "激光", fragmentBomb: "碎片炸弹", wifi: "WIFI
 
 const isOwner = computed(() => room.value?.ownerId === playerId.value);
 function send() {
+  if (roundRevealStartedAt && performance.now() - roundRevealStartedAt < roundRevealPhaseDurationMs * 3) {
+    fire = false;
+    placeTrap = false;
+    return;
+  }
+  if (roundRevealStartedAt) {
+    roundRevealStartedAt = 0;
+    if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "round_ready" }));
+  }
   const angle = currentAngle();
   if (socket?.readyState === 1) {
     socket.send(JSON.stringify({ type: "input", keys, angle, aimAngle: angle, ...(hasMouse ? { aimX: mouse.x, aimY: mouse.y } : {}), fire, placeTrap }));
@@ -79,6 +94,13 @@ function connect() {
     }
     if (message.maze) state.maze = message.maze;
     if (message.type === "round_start") {
+      roundRevealSpawn = message.spawns?.find((spawn) => spawn.id === playerId.value) || null;
+      roundRevealPhaseDurationMs = Math.max(100, Number(message.revealPhaseDurationMs) || 600);
+      roundRevealStartedAt = performance.now();
+      keys.w = false;
+      keys.s = false;
+      fire = false;
+      placeTrap = false;
       renderBullets = [];
       pickupPreview = null;
       pickupBursts = [];
@@ -187,8 +209,57 @@ function aim(event) {
   hasMouse = true;
 }
 function key(value, down, repeat = false) {
+  if (roundRevealStartedAt && performance.now() - roundRevealStartedAt < roundRevealPhaseDurationMs * 3) return;
   if (value === "w" || value === "s") keys[value] = down;
   if (value === "e" && down && !repeat) placeTrap = true;
+}
+// 开局遮罩动画
+function drawRoundReveal(now) {
+  const mask = roundMask.value;
+  if (!mask || !roundRevealStartedAt || !roundRevealSpawn || !state.maze) return;
+  const elapsed = now - roundRevealStartedAt;
+  const totalDuration = roundRevealPhaseDurationMs * 3;
+  if (elapsed >= totalDuration) {
+    roundRevealSpawn = null;
+    mask.style.display = "none";
+    if (roundRevealRing.value) roundRevealRing.value.style.display = "none";
+    return;
+  }
+
+  const rect = canvas.value.getBoundingClientRect();
+  const wrapperRect = canvas.value.parentElement.getBoundingClientRect();
+  const view = getView();
+  if (!view) return;
+  const centerX = rect.left - wrapperRect.left + view.ox + roundRevealSpawn.x * view.scale;
+  const centerY = rect.top - wrapperRect.top + view.oy + roundRevealSpawn.y * view.scale;
+  const farthestCorner = Math.max(
+    Math.hypot(centerX, centerY),
+    Math.hypot(rect.width - centerX, centerY),
+    Math.hypot(centerX, rect.height - centerY),
+    Math.hypot(rect.width - centerX, rect.height - centerY),
+  );
+  const maxRadius = farthestCorner + 2;
+  const openRadius = Math.max(52, Math.min(86, Math.min(rect.width, rect.height) * 0.14));
+  const phase = elapsed / roundRevealPhaseDurationMs;
+  const cubicEase = (value) => value * value * (3 - 2 * value);
+  let radius;
+  if (phase < 1) radius = maxRadius - (maxRadius - openRadius) * cubicEase(phase);
+  else if (phase < 2) radius = openRadius;
+  else radius = openRadius + (maxRadius - openRadius) * cubicEase(phase - 2);
+
+  const innerRadius = Math.max(0, radius - 2);
+  const maskImage = `radial-gradient(circle ${radius}px at ${centerX}px ${centerY}px, transparent 0, transparent ${innerRadius}px, #000 ${radius}px)`;
+  mask.style.display = "block";
+  mask.style.maskImage = maskImage;
+  mask.style.webkitMaskImage = maskImage;
+  if (roundRevealRing.value) {
+    const ring = roundRevealRing.value;
+    ring.style.display = "block";
+    ring.style.left = `${centerX - radius}px`;
+    ring.style.top = `${centerY - radius}px`;
+    ring.style.width = `${radius * 2}px`;
+    ring.style.height = `${radius * 2}px`;
+  }
 }
 function shortestAngleDelta(from, to) {
   const delta = to - from;
@@ -307,6 +378,7 @@ function draw() {
   ctx.fillStyle = "#f7f8f5";
   ctx.fillRect(0, 0, width, height);
   const maze = state.maze;
+  drawRoundReveal(now);
   if (!maze) {
     ctx.fillStyle = "#6f7b80";
     ctx.font = "14px monospace";
@@ -396,7 +468,7 @@ function draw() {
       ctx.rotate(bullet.heading);
       if (image?.complete && image.naturalWidth) {
         const width = view.scale * (bullet.kind === "wifi" ? 0.3 : 0.33);
-        const height = width * image.naturalHeight / image.naturalWidth;
+        const height = (width * image.naturalHeight) / image.naturalWidth;
         ctx.drawImage(image, -width / 2, -height / 2, width, height);
       } else {
         ctx.fillStyle = bullet.kind === "wifi" ? "#2499ac" : "#69a444";
@@ -523,7 +595,9 @@ onMounted(() => {
         "
         @mouseup="fire = false"
       ></canvas>
-      <div class="canvas-hint">W / S 移动 · 鼠标瞄准 · 按住左键攻击 · E 放置陷阱</div>
+      <!-- <div class="canvas-hint">W / S 移动 · 鼠标瞄准 · 按住左键攻击 · E 放置陷阱</div> -->
+      <div ref="roundMask" class="round-reveal-mask" aria-hidden="true"></div>
+      <div ref="roundRevealRing" class="round-reveal-ring" aria-hidden="true"></div>
     </div>
     <aside class="scoreboard">
       <div class="connection"><span :class="['status-dot', { offline: !connected }]" /> {{ connected ? "已连接" : "连接中" }}</div>
@@ -535,7 +609,7 @@ onMounted(() => {
         <article v-for="player in room?.players || []" :key="player.id" :class="{ mine: player.id === playerId }">
           <span class="player-color" :style="{ backgroundColor: player.color }"></span>
           <div class="player-name">
-            <strong>{{ player.username }} <i v-if="player.id === room?.ownerId">主</i></strong
+            <strong>{{ player.username }} <i v-if="player.id === room?.ownerId">主</i><i v-if="player.fake">测</i></strong
             ><small
               >{{ player.connected ? "在线" : "离线"
               }}<template v-if="player.weapon && player.weapon !== 'normal'"> · {{ weaponNames[player.weapon] }} x{{ player.weaponAmmo }}</template
@@ -554,14 +628,49 @@ onMounted(() => {
         <button v-if="isOwner && room?.status === 'waiting'" class="primary-button" :disabled="!connected || startPending" @click="startSolo">
           {{ startPending ? "正在开始…" : "开始单人测试 →" }}
         </button>
+        <button
+          v-if="isOwner && ['waiting', 'playing'].includes(room?.status)"
+          class="outline-button small"
+          :disabled="!connected || (room?.players || []).filter((player) => player.fake).length >= 40"
+          @click="socket?.send(JSON.stringify({ type: 'spawn_fake_player' }))"
+        >
+          添加假玩家（{{ (room?.players || []).filter((player) => player.fake).length }}/40）
+        </button>
       </DevOnly>
       <p v-if="notice" class="error" role="alert">{{ notice }}</p>
       <div v-if="room?.status === 'waiting'" class="waiting-note">等待房主开始这一回合</div>
-      <div class="rules-mini"><b>战场规则</b><span>炮弹最多存在 10 秒</span><span>每人最多 5 颗炮弹</span><span>击败玩家 +1 分</span></div>
+      <div class="rules-mini">
+        <b>战场规则</b>
+        <span>炮弹最多存在 10 秒</span>
+        <span>每人最多 5 颗炮弹</span>
+        <span>击败玩家 +1 分</span>
+        <span>W / S 移动 · 鼠标瞄准</span>
+        <span>按住左键攻击 · E 放置陷阱</span>
+      </div>
     </aside>
   </section>
 </template>
 <style>
+.round-reveal-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: none;
+  background: #fff;
+  pointer-events: none;
+}
+.round-reveal-ring {
+  position: absolute;
+  z-index: 5;
+  display: none;
+  border: 2px solid rgba(112, 124, 130, 0.9);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.95),
+    0 0 12px rgba(80, 94, 100, 0.38);
+  pointer-events: none;
+}
+
 .arena-layout {
   max-width: 1600px;
   padding-left: 4vw;

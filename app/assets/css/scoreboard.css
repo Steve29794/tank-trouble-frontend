@@ -11,6 +11,23 @@
 .stat-head span:first-child {
   text-align: left;
 }
+.scoreboard .players {
+  max-height: min(42vh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--amber) transparent;
+}
+.scoreboard .players::-webkit-scrollbar {
+  width: 6px;
+}
+.scoreboard .players::-webkit-scrollbar-thumb {
+  background: var(--amber);
+  border-radius: 3px;
+}
+.scoreboard .players::-webkit-scrollbar-track {
+  background: transparent;
+}
 .players article {
   gap: 8px;
 }
@@ -28,4 +45,10 @@
 }
 .players .player-stat.kd {
   color: var(--amber);
+}
+
+@media (max-width: 800px) {
+  .scoreboard .players {
+    max-height: 320px;
+  }
 }

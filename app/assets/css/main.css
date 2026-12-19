@@ -392,6 +392,7 @@ select {
 .canvas-wrap {
   position: relative;
   min-height: 600px;
+  overflow: hidden;
   border: 1px solid var(--line);
   background: #101316;
 }
@@ -413,6 +414,7 @@ canvas {
 .scoreboard {
   border-left: 1px solid var(--line);
   padding-left: 24px;
+  min-height: 0;
 }
 .connection {
   color: var(--muted);
@@ -468,6 +470,10 @@ canvas {
   font-size: 18px;
 }
 .scoreboard > .primary-button {
+  width: 100%;
+  margin-top: 26px;
+}
+.scoreboard > .outline-button {
   width: 100%;
   margin-top: 26px;
 }
